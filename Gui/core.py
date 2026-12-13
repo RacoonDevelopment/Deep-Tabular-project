@@ -5,7 +5,7 @@ import numpy as np
 import joblib
 import tensorflow as tf
 
-MODEL_ROOT = Path(__file__).resolve().parent.parent / "trained_models" / "cdc"
+MODEL_ROOT = Path(__file__).resolve().parent.parent / "models" / "cdc"
 
 FEATURE_ORDER = [
     "HighBP",
@@ -38,36 +38,6 @@ CLASS_LABELS = {
 
 model_cache = {"path": None, "preprocessor": None, "model": None}
 
-FIELDS = {
-    "Age": {"label": "Age group", "values": range(1, 14)},
-    "Sex": {"label": "Sex (dataset code)", "values": (0, 1)},
-    "BMI": {"label": "Body mass index", "minimum": 12, "maximum": 98},
-    "GenHlth": {"label": "General health", "values": range(1, 6)},
-    "MentHlth": {"label": "Poor mental health days / 30", "minimum": 0, "maximum": 30},
-    "PhysHlth": {"label": "Poor physical health days / 30", "minimum": 0, "maximum": 30},
-    "DiffWalk": {"label": "Difficulty walking", "values": (0, 1)},
-    "HighBP": {"label": "High blood pressure", "values": (0, 1)},
-    "HighChol": {"label": "High cholesterol", "values": (0, 1)},
-    "CholCheck": {"label": "Cholesterol check (5 yr)", "values": (0, 1)},
-    "Stroke": {"label": "History of stroke", "values": (0, 1)},
-    "HeartDiseaseorAttack": {"label": "Heart disease / attack", "values": (0, 1)},
-    "AnyHealthcare": {"label": "Healthcare coverage", "values": (0, 1)},
-    "NoDocbcCost": {"label": "Could not see doctor due to cost", "values": (0, 1)},
-    "Smoker": {"label": "Smoked 100+ cigarettes", "values": (0, 1)},
-    "PhysActivity": {"label": "Physical activity", "values": (0, 1)},
-    "Fruits": {"label": "Fruit daily", "values": (0, 1)},
-    "Veggies": {"label": "Vegetables daily", "values": (0, 1)},
-    "HvyAlcoholConsump": {"label": "Heavy alcohol use", "values": (0, 1)},
-    "Education": {"label": "Education", "values": range(1, 7)},
-    "Income": {"label": "Household income (USD)", "values": range(1, 9)},
-}
-
-
-def get_model_path(model_id, seed):
-    path = MODEL_ROOT / model_id / f"seed_{seed}"
-    if not path.is_dir():
-        raise ValueError("Unknown model")
-    return path
 
 
 def model_files_exist(path):
@@ -82,12 +52,12 @@ def model_files_exist(path):
             return False
 
     variables = path / "saved_model/variables"
-    return bool(list(variables.glob("variables.data-*")))
+    return len(list(variables.glob("variables.data-*"))) > 0
 
 
 def get_available_models():
     available = []
-    models_folders = sorted(MODEL_ROOT.iterdir())
+    models_folders = MODEL_ROOT.iterdir()
 
     for model_folder in models_folders:
         if not model_folder.is_dir():
@@ -105,7 +75,7 @@ def get_available_models():
             except ValueError:
                 continue
 
-            path = get_model_path(model_folder.name, seed)
+            path = MODEL_ROOT / model_folder.name / f"seed_{seed}"
             if not model_files_exist(path):
                 continue
 
@@ -133,28 +103,19 @@ def get_available_models():
 
 def prepare_features(values, preprocessor):
 
-    if set(values) != set(FIELDS):
+    if set(values) != set(FEATURE_ORDER):
         raise ValueError("Please provide all 21 features")
 
     row = []
     for name in FEATURE_ORDER:
-        field = FIELDS[name]
-
+        
         try:
             value = float(values[name])
         except (TypeError, ValueError):
-            raise ValueError(f"Enter a valid number for {field['label']}") from None
+            raise ValueError(f"Enter a valid number for {name}") from None
 
         if not math.isfinite(value) or not value.is_integer():
-            raise ValueError(f"Enter a whole number for {field['label']}")
-
-        if "values" in field:
-            valid = value in field["values"]
-        else:
-            valid = field["minimum"] <= value <= field["maximum"]
-
-        if not valid:
-            raise ValueError(f"Value is out of range for {field['label']}")
+            raise ValueError(f"Enter ش number for {name}")
 
         row.append(value)
 
@@ -162,17 +123,17 @@ def prepare_features(values, preprocessor):
     normalizer = preprocessor["normalizer"]
 
     if getattr(normalizer, "n_features_in_", None) != len(FEATURE_ORDER):
-        raise ValueError("The saved preprocessor has the wrong number of features")
+        raise ValueError("The saved preprocessor has wrong features numbers")
 
     features = normalizer.transform(features).astype("float32")
     if features.shape != (1, len(FEATURE_ORDER)) or not np.isfinite(features).all():
-        raise ValueError("Could not prepare the feature values")
+        raise ValueError("Could not prepare feature values")
 
     return features
 
 
 def predict_features(model_id, seed, values):
-    path = get_model_path(model_id, seed)
+    path = MODEL_ROOT / model_id / f"seed_{seed}"
     if not model_files_exist(path):
         raise FileNotFoundError(f"Model files are missing: {path}")
 
@@ -188,12 +149,12 @@ def predict_features(model_id, seed, values):
         model_cache["model"] = model
 
     features = prepare_features(values, model_cache["preprocessor"])
-    logits = model_cache["model"].serve(tf.convert_to_tensor(features)).numpy()
+    prediction = model_cache["model"].serve(tf.convert_to_tensor(features)).numpy() 
 
-    if logits.size != 1 or not np.isfinite(logits).all():
+    if prediction.size != 1 or not np.isfinite(prediction).all():
         raise ValueError("The model did not return a valid prediction")
 
-    probability = float(tf.math.sigmoid(logits).numpy().reshape(-1)[0])
+    probability = float(tf.math.sigmoid(prediction).numpy().reshape(-1)[0])
     class_id = int(round(probability))
     p0 = 1 - probability
 
